@@ -2345,7 +2345,28 @@ async function changeAdminPass(e){
 function refreshReport(){ renderReportForm(); toast('Шинэчлэгдлээ ✓'); }
 
 // ── Init ────────────────────────────────────────────────
-seedUsers().then(()=>populateLoginSelect()).catch(e=>{ populateLoginSelect(); console.error(e); });
+// ── «Ажлын бүртгэл»-д нэвтэрсэн бол код асуухгүй шууд оруулна (2026.12.02) ──────────────
+// Хоёр сайт нэг хаяг (github.io) дээр байрладаг тул «Ажлын бүртгэл»-ийн нэвтрэлтийн түлхүүрийг уншиж,
+// түүнийг Supabase сервер дээр шалгуулаад, хэн болохыг нь нэрээр нь тулгаж (Х.Оюунболд ↔ Хуягийн Оюунболд) оруулна.
+const AJL_URL='https://gifyqjembnabopbztmhf.supabase.co';
+const AJL_KEY='sb_publishable_xNwt84pkAcRSHs4u3c2AIQ_U6Ze6VlS';
+async function ajlAutoLogin(){
+  let t=''; try{ t=localStorage.getItem('ajl_session')||''; }catch(e){}
+  if(!t) return false;
+  const h={apikey:AJL_KEY,Authorization:'Bearer '+AJL_KEY,'Content-Type':'application/json','x-ajl-session':t};
+  const call=(fn)=>fetch(AJL_URL+'/rest/v1/rpc/'+fn,{method:'POST',headers:h,body:'{}'}).then(r=>r.ok?r.json():null).catch(()=>null);
+  const who=await call('ajl_whoami'); if(!who) return false;
+  const list=await call('ajl_staff_list')||[];
+  const me=list.find(x=>String(x.id)===String(who)); if(!me||!me.name) return false;
+  const norm=x=>String(x||'').toLowerCase().replace(/[\s.]/g,'');
+  const parts=String(me.name).trim().split(/\s+/), given=norm(parts[parts.length-1]), ini=parts.length>1?norm(parts[0])[0]:'';
+  await loadUsers();
+  let c=allUsers.filter(u=>u.isActive!==false&&norm(String(u.name||'').split('.').pop())===given);
+  if(c.length>1&&ini) c=c.filter(u=>norm(u.name)[0]===ini);
+  if(c.length!==1) return false;
+  loggedInUser=c[0]; isAdmin=false; enterApp(); return true;
+}
+seedUsers().then(async()=>{ await populateLoginSelect(); try{ await ajlAutoLogin(); }catch(e){ console.error(e); } }).catch(e=>{ populateLoginSelect(); console.error(e); });
 </script>
 </body>
 </html>
