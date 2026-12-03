@@ -207,10 +207,14 @@ body{
 }
 .form-control::placeholder{color:var(--text3)}
 .form-control:focus,.form-select:focus{
-  border-color:var(--neon);background:var(--s2);
+  border-color:var(--neon);background:var(--s2);color:var(--text);
   box-shadow:0 0 0 3px rgba(0,212,255,.1),var(--neon-g);outline:none
 }
 .form-select option{background:var(--s1);color:var(--text)}
+/* 2026.12.03: бичиж байхад үсэг бараан болж харагдахгүй байсныг засав */
+:root{color-scheme:dark}
+select option,select optgroup{background:var(--s1);color:var(--text)}
+input:focus,textarea:focus,select:focus{color:var(--text)}
 .form-label{font-weight:600;color:var(--text2);font-size:.82rem;margin-bottom:6px}
 input[type=number]{max-width:180px}
 .unit{color:var(--text3);font-size:.78rem;margin-left:4px}
