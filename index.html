@@ -650,22 +650,56 @@ p,span,td,th,li,label{color:inherit}
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script type="module">
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-app.js';
-import { getFirestore, collection, doc, setDoc, getDoc, getDocs, updateDoc,
-         query, where, orderBy, serverTimestamp, Timestamp }
-  from 'https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js';
+// ── Өгөгдөл: «Ажлын бүртгэл»-ийн хамгаалалттай Supabase сервер (2026.12.02) ─────────────
+// Өмнө нь нээлттэй Firebase-д байсан тул хэн ч бүх тайлан, нууц үгийг уншиж чадаж байв.
+// Одоо зөвхөн нэвтэрсэн хүн (Ажлын бүртгэлийн түлхүүр эсвэл энд нэр+нууц үгээр авсан түлхүүр) уншиж, бичнэ.
+// Доорх функцүүд хуучин Firebase-ийн нэртэй ижил тул бусад код өөрчлөгдөөгүй.
+const AJL_URL='https://gifyqjembnabopbztmhf.supabase.co';
+const AJL_KEY='sb_publishable_xNwt84pkAcRSHs4u3c2AIQ_U6Ze6VlS';
+const db={};
+function lsGet(k){ try{ return localStorage.getItem(k)||''; }catch(e){ return ''; } }
+function lsSet(k,v){ try{ if(v) localStorage.setItem(k,v); else localStorage.removeItem(k); }catch(e){} }
+function wrHeaders(extra){
+  const h={apikey:AJL_KEY,Authorization:'Bearer '+AJL_KEY,'Content-Type':'application/json'};
+  const a=lsGet('ajl_session'), w=lsGet('wr_session');
+  if(a) h['x-ajl-session']=a; if(w) h['x-wr-session']=w;
+  return Object.assign(h,extra||{});
+}
+async function wrFetch(path,opt){
+  const r=await fetch(AJL_URL+'/rest/v1/'+path,Object.assign({},opt,{headers:wrHeaders(opt&&opt.headers)}));
+  if(!r.ok) throw new Error('Сервер: '+r.status+' '+(await r.text()).slice(0,200));
+  const t=await r.text(); return t?JSON.parse(t):null;
+}
+async function wrRpc(fn,args){ return wrFetch('rpc/'+fn,{method:'POST',body:JSON.stringify(args||{})}); }
+function collection(_db,coll){ return {coll}; }
+function doc(_db,coll,id){ return {coll,id:String(id)}; }
+function where(f,op,v){ return {w:[f,op,v]}; }
+function orderBy(f){ return {o:f}; }
+function query(ref,...cons){ return {coll:ref.coll,cons}; }
+function serverTimestamp(){ return new Date().toISOString(); }
+const Timestamp={now:()=>new Date().toISOString()};
+const enc=encodeURIComponent;
+function mkDoc(row){ return {id:row.id,exists:()=>true,data:()=>row.data}; }
+async function getDoc(ref){
+  const rows=await wrFetch('wr_docs?select=id,data&coll=eq.'+enc(ref.coll)+'&id=eq.'+enc(ref.id));
+  const row=rows&&rows[0];
+  return row?mkDoc(row):{id:ref.id,exists:()=>false,data:()=>undefined};
+}
+async function getDocs(q){
+  const OPS={'==':'eq','>=':'gte','<=':'lte','>':'gt','<':'lt','!=':'neq'};
+  let p='wr_docs?select=id,data&coll=eq.'+enc(q.coll);
+  for(const c of (q.cons||[])){ if(c.w) p+='&data->>'+enc(c.w[0])+'='+OPS[c.w[1]]+'.'+enc(String(c.w[2])); }
+  const rows=(await wrFetch(p))||[];
+  rows.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  const docs=rows.map(mkDoc);
+  return {docs,size:docs.length,empty:!docs.length,forEach:fn=>docs.forEach(fn)};
+}
+async function setDoc(ref,data){
+  await wrFetch('wr_docs?on_conflict=coll,id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},
+    body:JSON.stringify({coll:ref.coll,id:ref.id,data})});
+}
+async function updateDoc(ref,patch){ await wrRpc('wr_update',{p_coll:ref.coll,p_id:ref.id,p_patch:patch}); }
 
-const firebaseConfig = {
-  apiKey: "AIzaSyB-XyNMXIVbRE3MS6U3WoGi_agyo4KSPTs",
-  authDomain: "ssdg-report.firebaseapp.com",
-  projectId: "ssdg-report",
-  storageBucket: "ssdg-report.firebasestorage.app",
-  messagingSenderId: "753852445137",
-  appId: "1:753852445137:web:753572ec39f2d3c1e3b0f0"
-};
-
-const fbApp = initializeApp(firebaseConfig);
-const db    = getFirestore(fbApp);
 
 // ── Roles ──────────────────────────────────────────────
 const DEPT_NAMES = {
@@ -1105,8 +1139,8 @@ window.onHdSidebarWeekChange=onHdSidebarWeekChange;
 async function populateLoginSelect(){
   const sel=document.getElementById('login-user');
   sel.innerHTML='<option value="">-- Нэрээ сонгоно уу --</option>';
-  await loadUsers();
-  for(const u of allUsers.filter(u=>u.isActive)){
+  let list=[]; try{ list=await wrRpc('wr_user_list')||[]; }catch(e){ console.error(e); }
+  for(const u of list){
     const opt=document.createElement('option');
     opt.value=u.id; opt.textContent=`${u.rank} ${u.name}`;
     sel.appendChild(opt);
@@ -1122,13 +1156,16 @@ async function doLogin(e){
   err.style.display='none';
   btn.disabled=true; btn.innerHTML='<span class="spinner-border spinner-border-sm me-1"></span>Шалгаж байна...';
   try{
-    const u=allUsers.find(x=>x.id===uid);
-    if(!u){ err.style.display='block'; btn.disabled=false; btn.innerHTML='<i class="bi bi-box-arrow-in-right me-1"></i>Нэвтрэх'; return; }
-    const storedPass = u.password || '1234';
-    if(pass !== storedPass){
+    const r=await wrRpc('wr_login',{p_uid:uid,p_pw:pass});
+    if(!r||!r.ok){
+      err.textContent=r&&r.error==='locked'?('Олон удаа буруу оруулсан тул '+r.minutes+' минутын дараа дахин оролдоно уу'):'Нэр эсвэл нууц үг буруу байна';
       err.style.display='block';
       btn.disabled=false; btn.innerHTML='<i class="bi bi-box-arrow-in-right me-1"></i>Нэвтрэх'; return;
     }
+    lsSet('wr_session',r.token);
+    await loadUsers();
+    const u=allUsers.find(x=>x.id===uid);
+    if(!u){ err.style.display='block'; btn.disabled=false; btn.innerHTML='<i class="bi bi-box-arrow-in-right me-1"></i>Нэвтрэх'; return; }
     loggedInUser=u; isAdmin=false;
     enterApp();
   }catch(ex){ toast('Алдаа: '+ex.message,false); }
@@ -1145,10 +1182,10 @@ async function doAdminLogin(e){
   const pass=document.getElementById('admin-pass-input').value;
   const err=document.getElementById('admin-login-err');
   err.style.display='none';
-  // Check admin password from Firestore settings
-  const settingsDoc=await getDoc(doc(db,'settings','admin'));
-  const adminPass=settingsDoc.exists()?settingsDoc.data().password:ADMIN_DEFAULT_PASS;
-  if(pass!==adminPass){ err.style.display='block'; return; }
+  const r=await wrRpc('wr_login',{p_uid:'admin',p_pw:pass}).catch(()=>null);
+  if(!r||!r.ok){ err.textContent=r&&r.error==='locked'?('Олон удаа буруу оруулсан тул '+r.minutes+' минутын дараа дахин оролдоно уу'):'Нууц үг буруу байна'; err.style.display='block'; return; }
+  lsSet('wr_session',r.token);
+  await loadUsers();
   isAdmin=true; loggedInUser={id:'admin',name:'Admin',rank:'',role:'admin'};
   bootstrap.Modal.getInstance(document.getElementById('adminLoginModal'))?.hide();
   enterApp();
@@ -1179,6 +1216,7 @@ async function enterApp(){
 }
 
 function doLogout(){
+  if(lsGet('wr_session')){ wrRpc('wr_logout').catch(()=>{}); lsSet('wr_session',''); }
   loggedInUser=null; isAdmin=false; currentUser=null;
   document.getElementById('login-page').style.display='flex';
   document.getElementById('main-app').style.display='none';
@@ -1199,6 +1237,7 @@ function showView(name){
 
 // ── Seed users ─────────────────────────────────────────
 async function seedUsers(){
+  return; // 2026.12.02: хэрэглэгчид серверт шилжсэн — дахин үүсгэхгүй
   const snap = await getDocs(collection(db,'users'));
   if(snap.size>0) return;
   for(let i=0;i<INIT_USERS.length;i++){
@@ -2348,8 +2387,15 @@ function refreshReport(){ renderReportForm(); toast('Шинэчлэгдлээ �
 // ── «Ажлын бүртгэл»-д нэвтэрсэн бол код асуухгүй шууд оруулна (2026.12.02) ──────────────
 // Хоёр сайт нэг хаяг (github.io) дээр байрладаг тул «Ажлын бүртгэл»-ийн нэвтрэлтийн түлхүүрийг уншиж,
 // түүнийг Supabase сервер дээр шалгуулаад, хэн болохыг нь нэрээр нь тулгаж (Х.Оюунболд ↔ Хуягийн Оюунболд) оруулна.
-const AJL_URL='https://gifyqjembnabopbztmhf.supabase.co';
-const AJL_KEY='sb_publishable_xNwt84pkAcRSHs4u3c2AIQ_U6Ze6VlS';
+async function wrAutoLogin(){
+  if(!lsGet('wr_session')) return false;
+  const uid=await wrRpc('wr_whoami').catch(()=>null);
+  if(!uid){ lsSet('wr_session',''); return false; }
+  await loadUsers();
+  if(uid==='admin'){ isAdmin=true; loggedInUser={id:'admin',name:'Admin',rank:'',role:'admin'}; enterApp(); return true; }
+  const u=allUsers.find(x=>x.id===uid); if(!u) return false;
+  loggedInUser=u; isAdmin=false; enterApp(); return true;
+}
 async function ajlAutoLogin(){
   let t=''; try{ t=localStorage.getItem('ajl_session')||''; }catch(e){}
   if(!t) return false;
@@ -2366,7 +2412,7 @@ async function ajlAutoLogin(){
   if(c.length!==1) return false;
   loggedInUser=c[0]; isAdmin=false; enterApp(); return true;
 }
-seedUsers().then(async()=>{ await populateLoginSelect(); try{ await ajlAutoLogin(); }catch(e){ console.error(e); } }).catch(e=>{ populateLoginSelect(); console.error(e); });
+populateLoginSelect().then(async()=>{ try{ if(!(await wrAutoLogin())) await ajlAutoLogin(); }catch(e){ console.error(e); } });
 </script>
 </body>
 </html>
